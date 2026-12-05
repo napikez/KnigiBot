@@ -114,11 +114,11 @@ async def clear_books():
     await db_conn.commit()
 
 
-# --- Проверка книги через Gemini (самая лёгкая модель) ---
+# --- Проверка книги через Gemini (Vertex AI Express Mode для ключей AQ.) ---
 
 async def verify_and_summarize_book(user_text: str) -> dict:
     url = (
-        "https://generativelanguage.googleapis.com/v1beta/models/"
+        "https://aiplatform.googleapis.com/v1/publishers/google/models/"
         f"gemini-2.5-flash-lite:generateContent?key={GEMINI_API_KEY}"
     )
 
@@ -325,7 +325,6 @@ async def cb_confirm_book_yes(callback: CallbackQuery, state: FSMContext):
 async def cb_confirm_book_no(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
     await state.set_state(BotStates.waiting_for_book)
-    # Сбрасываем кулдаун, чтобы юзер мог сразу уточнить название
     user_cooldowns.pop(callback.from_user.id, None)
     await safe_edit(
         callback,
