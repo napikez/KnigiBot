@@ -18,6 +18,7 @@ from aiogram.types import CallbackQuery, ErrorEvent, InlineKeyboardButton, Inlin
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_ID = int(os.getenv("ADMIN_ID", "0"))
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
+GROQ_MODEL = os.getenv("GROQ_MODEL", "")
 PORT = int(os.getenv("PORT", "10000"))
 DB_PATH = "books.db"
 
@@ -26,6 +27,7 @@ dp = Dispatcher(storage=MemoryStorage())
 
 db_conn: aiosqlite.Connection | None = None
 http_session: aiohttp.ClientSession | None = None
+cached_groq_model: str | None = None
 
 user_cooldowns: dict[int, float] = {}
 COOLDOWN_SECONDS = 30
@@ -169,9 +171,50 @@ async def global_error_handler(event: ErrorEvent):
     return True
 
 
-# --- Проверка книги через Groq (Llama 3.1 8B Instant) ---
+# --- Автоподбор модели и проверка книги через Groq ---
+
+async def get_active_groq_model(user_info: str) -> str | None:
+    global cached_groq_model
+    if GROQ_MODEL:
+        return GROQ_MODEL
+    if cached_groq_model:
+        return cached_groq_model
+
+    url = "https://api.groq.com/openai/v1/models"
+    headers = {"Authorization": f"Bearer {GROQ_API_KEY}"}
+
+    try:
+        async with http_session.get(url, headers=headers, timeout=aiohttp.ClientTimeout(total=10)) as resp:
+            if resp.status != 200:
+                await add_log("error", user_info, f"Groq models HTTP {resp.status}: {await resp.text()}")
+                return None
+            data = await resp.json()
+            models = [m["id"] for m in data.get("data", []) if "id" in m]
+
+            skip_words = ("whisper", "tts", "guard", "playai", "orpheus", "audio", "vision")
+            chat_models = [m for m in models if not any(w in m.lower() for w in skip_words)]
+
+            for preferred in ("instant", "8b", "llama", "qwen", "gemma"):
+                for m in chat_models:
+                    if preferred in m.lower():
+                        cached_groq_model = m
+                        return cached_groq_model
+
+            if chat_models:
+                cached_groq_model = chat_models[0]
+                return cached_groq_model
+    except Exception as e:
+        await add_log("error", user_info, f"Groq models Exception: {type(e).__name__}: {e}")
+
+    return None
+
 
 async def verify_and_summarize_book(user_text: str, user_info: str) -> dict:
+    global cached_groq_model
+    model_name = await get_active_groq_model(user_info)
+    if not model_name:
+        return {"is_book": False, "error": True}
+
     url = "https://api.groq.com/openai/v1/chat/completions"
     headers = {
         "Authorization": f"Bearer {GROQ_API_KEY}",
@@ -192,7 +235,7 @@ async def verify_and_summarize_book(user_text: str, user_info: str) -> dict:
     )
 
     payload = {
-        "model": "llama-3.1-8b-instant",
+        "model": model_name,
         "messages": [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_text},
@@ -208,13 +251,15 @@ async def verify_and_summarize_book(user_text: str, user_info: str) -> dict:
         ) as resp:
             resp_text = await resp.text()
             if resp.status != 200:
-                await add_log("error", user_info, f"Groq HTTP {resp.status}: {resp_text}")
+                if resp.status == 404:
+                    cached_groq_model = None
+                await add_log("error", user_info, f"Groq ({model_name}) HTTP {resp.status}: {resp_text}")
                 return {"is_book": False, "error": True}
             data = json.loads(resp_text)
             raw_text = data["choices"][0]["message"]["content"]
             return json.loads(raw_text)
     except Exception as e:
-        await add_log("error", user_info, f"Groq Exception: {type(e).__name__}: {e}")
+        await add_log("error", user_info, f"Groq ({model_name}) Exception: {type(e).__name__}: {e}")
         return {"is_book": False, "error": True}
 
 
