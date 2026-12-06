@@ -15,7 +15,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_ID = int(os.getenv("ADMIN_ID", "0"))
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 PORT = int(os.getenv("PORT", "10000"))
 DB_PATH = "books.db"
 
@@ -114,44 +114,52 @@ async def clear_books():
     await db_conn.commit()
 
 
-# --- Проверка книги через Gemini (Vertex AI Express Mode для ключей AQ.) ---
+# --- Проверка книги через Groq (Llama 3.1 8B Instant) ---
 
 async def verify_and_summarize_book(user_text: str) -> dict:
-    url = (
-        "https://aiplatform.googleapis.com/v1/publishers/google/models/"
-        f"gemini-2.5-flash-lite:generateContent?key={GEMINI_API_KEY}"
-    )
+    url = "https://api.groq.com/openai/v1/chat/completions"
+    headers = {
+        "Authorization": f"Bearer {GROQ_API_KEY}",
+        "Content-Type": "application/json",
+    }
 
-    prompt = (
+    system_prompt = (
         "Ты строгий модератор заявок на аудиокниги. "
         "Определи, является ли сообщение пользователя названием реально существующей книги "
         "(допускаются опечатки, указание только названия или названия с автором). "
         "Отклоняй любой спам, приветствия, вопросы, маты, ссылки, названия фильмов и игр "
-        "(если это не книга) и бессмысленный текст.\n"
+        "(если это не книга) и бессмысленный текст. "
         "Если это реальная книга, напиши краткое описание (1-2 предложения на русском, без эмодзи), "
-        "о чём эта книга.\n\n"
-        f"Сообщение пользователя: «{user_text}»\n\n"
-        "Ответь строго в формате JSON без лишнего текста:\n"
+        "о чём эта книга. "
+        "Отвечай строго в формате JSON: "
         '{"is_book": true или false, "title": "Точное название", '
         '"author": "Автор или Не указан", "summary": "Краткое описание сюжета"}'
     )
 
     payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {
-            "responseMimeType": "application/json",
-            "maxOutputTokens": 250,
-        },
+        "model": "llama-3.1-8b-instant",
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_text},
+        ],
+        "response_format": {"type": "json_object"},
+        "temperature": 0.2,
+        "max_tokens": 250,
     }
 
     try:
-        async with http_session.post(url, json=payload, timeout=aiohttp.ClientTimeout(total=15)) as resp:
+        async with http_session.post(
+            url, headers=headers, json=payload, timeout=aiohttp.ClientTimeout(total=15)
+        ) as resp:
+            resp_text = await resp.text()
             if resp.status != 200:
+                print(f"[GROQ ERROR] Status: {resp.status} | Body: {resp_text}")
                 return {"is_book": False, "error": True}
-            data = await resp.json()
-            raw_text = data["candidates"][0]["content"]["parts"][0]["text"]
+            data = json.loads(resp_text)
+            raw_text = data["choices"][0]["message"]["content"]
             return json.loads(raw_text)
-    except Exception:
+    except Exception as e:
+        print(f"[GROQ EXCEPTION] {e}")
         return {"is_book": False, "error": True}
 
 
