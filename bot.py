@@ -1,7 +1,9 @@
 import asyncio
+import html
 import json
 import os
 import time
+from datetime import datetime
 import aiohttp
 import aiosqlite
 from aiohttp import web
@@ -11,7 +13,7 @@ from aiogram.filters import CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import CallbackQuery, ErrorEvent, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_ID = int(os.getenv("ADMIN_ID", "0"))
@@ -28,6 +30,7 @@ http_session: aiohttp.ClientSession | None = None
 user_cooldowns: dict[int, float] = {}
 COOLDOWN_SECONDS = 30
 BOOKS_PER_PAGE = 5
+LOGS_PER_PAGE = 8
 
 
 class BotStates(StatesGroup):
@@ -36,7 +39,14 @@ class BotStates(StatesGroup):
     waiting_for_creator_contact = State()
 
 
-# --- Безопасное редактирование без зависаний ---
+# --- Вспомогательные функции ---
+
+def format_user(user) -> str:
+    if not user:
+        return "Система"
+    uname = f"@{user.username}" if user.username else "без юзернейма"
+    return f"{uname} (ID: {user.id})"
+
 
 async def safe_edit(callback: CallbackQuery, text: str, reply_markup: InlineKeyboardMarkup):
     try:
@@ -71,6 +81,42 @@ async def init_db():
         )
         """
     )
+    await db_conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            log_type TEXT NOT NULL,
+            user_info TEXT NOT NULL,
+            message TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+        """
+    )
+    await db_conn.commit()
+
+
+async def add_log(log_type: str, user_info: str, message: str):
+    now_str = datetime.now().strftime("%d.%m %H:%M:%S")
+    short_msg = message[:500]
+    print(f"[{log_type.upper()}] [{now_str}] {user_info}: {short_msg}")
+    if db_conn:
+        await db_conn.execute(
+            "INSERT INTO logs (log_type, user_info, message, created_at) VALUES (?, ?, ?, ?)",
+            (log_type, user_info, short_msg, now_str),
+        )
+        await db_conn.commit()
+
+
+async def get_logs(log_type: str):
+    async with db_conn.execute(
+        "SELECT id, user_info, message, created_at FROM logs WHERE log_type = ? ORDER BY id DESC",
+        (log_type,),
+    ) as cursor:
+        return await cursor.fetchall()
+
+
+async def clear_logs(log_type: str):
+    await db_conn.execute("DELETE FROM logs WHERE log_type = ?", (log_type,))
     await db_conn.commit()
 
 
@@ -114,9 +160,18 @@ async def clear_books():
     await db_conn.commit()
 
 
+# --- Глобальный перехватчик ошибок бота ---
+
+@dp.errors()
+async def global_error_handler(event: ErrorEvent):
+    err_text = f"{type(event.exception).__name__}: {event.exception}"
+    await add_log("error", "Bot Handler", err_text)
+    return True
+
+
 # --- Проверка книги через Groq (Llama 3.1 8B Instant) ---
 
-async def verify_and_summarize_book(user_text: str) -> dict:
+async def verify_and_summarize_book(user_text: str, user_info: str) -> dict:
     url = "https://api.groq.com/openai/v1/chat/completions"
     headers = {
         "Authorization": f"Bearer {GROQ_API_KEY}",
@@ -153,13 +208,13 @@ async def verify_and_summarize_book(user_text: str) -> dict:
         ) as resp:
             resp_text = await resp.text()
             if resp.status != 200:
-                print(f"[GROQ ERROR] Status: {resp.status} | Body: {resp_text}")
+                await add_log("error", user_info, f"Groq HTTP {resp.status}: {resp_text}")
                 return {"is_book": False, "error": True}
             data = json.loads(resp_text)
             raw_text = data["choices"][0]["message"]["content"]
             return json.loads(raw_text)
     except Exception as e:
-        print(f"[GROQ EXCEPTION] {e}")
+        await add_log("error", user_info, f"Groq Exception: {type(e).__name__}: {e}")
         return {"is_book": False, "error": True}
 
 
@@ -196,6 +251,10 @@ def admin_panel_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [InlineKeyboardButton(text="Список книг", callback_data="admin_books:0")],
+            [
+                InlineKeyboardButton(text="Логи книг", callback_data="admin_logs:action:0"),
+                InlineKeyboardButton(text="Логи ошибок", callback_data="admin_logs:error:0"),
+            ],
             [InlineKeyboardButton(text="Настроить личку создателя", callback_data="admin_set_contact")],
             [InlineKeyboardButton(text="Назад", callback_data="main_menu")],
         ]
@@ -243,7 +302,7 @@ async def cb_suggest_book(callback: CallbackQuery, state: FSMContext):
 @dp.callback_query(F.data == "creator_contact")
 async def cb_creator_contact(callback: CallbackQuery):
     await callback.answer()
-    contact = await get_setting("creator_contact", "Контакт пока не указан.")
+    contact = html.escape(await get_setting("creator_contact", "Контакт пока не указан."))
     text = f"<b>Личка админа</b>\n\n{contact}"
     await safe_edit(callback, text, back_to_main_kb())
 
@@ -251,6 +310,7 @@ async def cb_creator_contact(callback: CallbackQuery):
 @dp.message(BotStates.waiting_for_book, F.text)
 async def process_book_suggestion(message: Message, state: FSMContext):
     user_id = message.from_user.id
+    user_info = format_user(message.from_user)
     text = message.text.strip()
 
     if len(text) < 2 or len(text) > 150:
@@ -265,13 +325,15 @@ async def process_book_suggestion(message: Message, state: FSMContext):
     user_cooldowns[user_id] = now
     status_msg = await message.answer("Проверяю книгу...")
 
-    result = await verify_and_summarize_book(text)
+    result = await verify_and_summarize_book(text, user_info)
 
     if result.get("error"):
+        await add_log("action", user_info, f"Запрос: «{text}» | Итог: ошибка API")
         await status_msg.edit_text("Ошибка проверки. Попробуйте ещё раз через минуту.")
         return
 
     if not result.get("is_book"):
+        await add_log("action", user_info, f"Запрос: «{text}» | Итог: отклонено ИИ (не книга)")
         await status_msg.edit_text(
             "Это не похоже на книгу. Напишите только название существующей книги (можно с автором)."
         )
@@ -280,21 +342,22 @@ async def process_book_suggestion(message: Message, state: FSMContext):
     title = result.get("title", text)
     author = result.get("author", "Не указан")
     summary = result.get("summary", "Описание отсутствует.")
-    username = f"@{message.from_user.username}" if message.from_user.username else f"ID: {user_id}"
+
+    await add_log("action", user_info, f"Запрос: «{text}» | Найдено: {title} — {author} (ожидает подтверждения)")
 
     await state.update_data(
         book_title=title,
         book_author=author,
         book_summary=summary,
-        book_suggested_by=username,
+        book_suggested_by=user_info,
     )
     await state.set_state(BotStates.confirming_book)
 
     await status_msg.edit_text(
         f"<b>Вы имели в виду эту книгу?</b>\n\n"
-        f"<b>Название:</b> {title}\n"
-        f"<b>Автор:</b> {author}\n"
-        f"<b>О чём:</b> {summary}",
+        f"<b>Название:</b> {html.escape(title)}\n"
+        f"<b>Автор:</b> {html.escape(author)}\n"
+        f"<b>О чём:</b> {html.escape(summary)}",
         reply_markup=confirm_book_kb(),
         parse_mode="HTML",
     )
@@ -317,14 +380,15 @@ async def cb_confirm_book_yes(callback: CallbackQuery, state: FSMContext):
         return
 
     await add_book(title, author, summary, suggested_by)
+    await add_log("action", format_user(callback.from_user), f"Подтвердил добавление: {title} — {author}")
     await state.clear()
 
     is_admin = callback.from_user.id == ADMIN_ID
     await safe_edit(
         callback,
         f"<b>Книга добавлена в список</b>\n\n"
-        f"<b>Название:</b> {title}\n"
-        f"<b>Автор:</b> {author}",
+        f"<b>Название:</b> {html.escape(title)}\n"
+        f"<b>Автор:</b> {html.escape(author)}",
         main_menu_kb(is_admin),
     )
 
@@ -332,6 +396,10 @@ async def cb_confirm_book_yes(callback: CallbackQuery, state: FSMContext):
 @dp.callback_query(BotStates.confirming_book, F.data == "confirm_book_no")
 async def cb_confirm_book_no(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
+    data = await state.get_data()
+    title = data.get("book_title", "неизвестно")
+    await add_log("action", format_user(callback.from_user), f"Отменил выбор (нажал Нет): {title}")
+
     await state.set_state(BotStates.waiting_for_book)
     user_cooldowns.pop(callback.from_user.id, None)
     await safe_edit(
@@ -358,10 +426,14 @@ async def cb_admin_panel(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
     await state.clear()
     books = await get_books()
-    contact = await get_setting("creator_contact", "Не указан")
+    err_logs = await get_logs("error")
+    act_logs = await get_logs("action")
+    contact = html.escape(await get_setting("creator_contact", "Не указан"))
     text = (
         "<b>Админ-панель</b>\n\n"
         f"Книг в списке: {len(books)}\n"
+        f"Записей в логах книг: {len(act_logs)}\n"
+        f"Записей в логах ошибок: {len(err_logs)}\n"
         f"Текущая личка создателя: {contact}"
     )
     await safe_edit(callback, text, admin_panel_kb())
@@ -389,9 +461,9 @@ async def render_admin_books(callback: CallbackQuery, page: int):
 
     for book_id, title, author, summary, suggested_by in chunk:
         lines.append(
-            f"<b>#{book_id}. {title}</b> — {author}\n"
-            f"О чём: {summary}\n"
-            f"От: {suggested_by}\n"
+            f"<b>#{book_id}. {html.escape(title)}</b> — {html.escape(author)}\n"
+            f"О чём: {html.escape(summary)}\n"
+            f"От: {html.escape(suggested_by)}\n"
         )
         kb_rows.append(
             [InlineKeyboardButton(text=f"Удалить #{book_id}", callback_data=f"del_book:{book_id}:{page}")]
@@ -409,6 +481,50 @@ async def render_admin_books(callback: CallbackQuery, page: int):
     kb_rows.append([InlineKeyboardButton(text="Назад", callback_data="admin_panel")])
 
     await safe_edit(callback, "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=kb_rows))
+
+
+async def render_admin_logs(callback: CallbackQuery, log_type: str, page: int):
+    logs = await get_logs(log_type)
+    header = "Логи ошибок" if log_type == "error" else "Логи книг"
+
+    if not logs:
+        await safe_edit(
+            callback,
+            f"<b>{header}</b>\n\nЗаписей пока нет.",
+            InlineKeyboardMarkup(
+                inline_keyboard=[[InlineKeyboardButton(text="Назад", callback_data="admin_panel")]]
+            ),
+        )
+        return
+
+    total_pages = (len(logs) - 1) // LOGS_PER_PAGE + 1
+    page = max(0, min(page, total_pages - 1))
+    chunk = logs[page * LOGS_PER_PAGE : (page + 1) * LOGS_PER_PAGE]
+
+    lines = [f"<b>{header} (стр. {page + 1}/{total_pages})</b>\n"]
+    for log_id, user_info, msg, created_at in chunk:
+        lines.append(
+            f"<b>[{html.escape(created_at)}] {html.escape(user_info)}</b>\n"
+            f"{html.escape(msg)}\n"
+        )
+
+    kb_rows = []
+    nav_row = []
+    if page > 0:
+        nav_row.append(InlineKeyboardButton(text="Предыдущая", callback_data=f"admin_logs:{log_type}:{page - 1}"))
+    if page < total_pages - 1:
+        nav_row.append(InlineKeyboardButton(text="Следующая", callback_data=f"admin_logs:{log_type}:{page + 1}"))
+    if nav_row:
+        kb_rows.append(nav_row)
+
+    kb_rows.append([InlineKeyboardButton(text="Очистить эти логи", callback_data=f"clear_logs:{log_type}")])
+    kb_rows.append([InlineKeyboardButton(text="Назад", callback_data="admin_panel")])
+
+    full_text = "\n".join(lines)
+    if len(full_text) > 4000:
+        full_text = full_text[:3990] + "\n..."
+
+    await safe_edit(callback, full_text, InlineKeyboardMarkup(inline_keyboard=kb_rows))
 
 
 @dp.callback_query(F.data.startswith("admin_books:"))
@@ -445,6 +561,29 @@ async def cb_clear_books(callback: CallbackQuery):
     await render_admin_books(callback, 0)
 
 
+@dp.callback_query(F.data.startswith("admin_logs:"))
+async def cb_admin_logs(callback: CallbackQuery):
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer("Нет доступа.", show_alert=True)
+        return
+
+    await callback.answer()
+    _, log_type, page_str = callback.data.split(":")
+    await render_admin_logs(callback, log_type, int(page_str))
+
+
+@dp.callback_query(F.data.startswith("clear_logs:"))
+async def cb_clear_logs(callback: CallbackQuery):
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer("Нет доступа.", show_alert=True)
+        return
+
+    await callback.answer("Логи очищены")
+    log_type = callback.data.split(":")[1]
+    await clear_logs(log_type)
+    await render_admin_logs(callback, log_type, 0)
+
+
 @dp.callback_query(F.data == "admin_set_contact")
 async def cb_admin_set_contact(callback: CallbackQuery, state: FSMContext):
     if callback.from_user.id != ADMIN_ID:
@@ -453,7 +592,7 @@ async def cb_admin_set_contact(callback: CallbackQuery, state: FSMContext):
 
     await callback.answer()
     await state.set_state(BotStates.waiting_for_creator_contact)
-    current = await get_setting("creator_contact", "Не указан")
+    current = html.escape(await get_setting("creator_contact", "Не указан"))
     text = (
         "<b>Настройка лички создателя</b>\n\n"
         f"Текущее значение: {current}\n\n"
