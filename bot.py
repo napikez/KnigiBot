@@ -1,7 +1,11 @@
 import asyncio
+import hashlib
+import hmac
 import json
 import os
+import time
 from datetime import datetime
+from urllib.parse import parse_qsl
 import aiohttp
 import aiosqlite
 from aiohttp import web
@@ -24,6 +28,7 @@ GROQ_MODEL = os.getenv("GROQ_MODEL", "")
 PORT = int(os.getenv("PORT", "10000"))
 WEBAPP_URL = os.getenv("WEBAPP_URL", "https://ваш-сервис.onrender.com/webapp")
 DB_PATH = "books.db"
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
@@ -31,6 +36,46 @@ dp = Dispatcher()
 db_conn: aiosqlite.Connection | None = None
 http_session: aiohttp.ClientSession | None = None
 cached_groq_model: str | None = None
+
+user_cooldowns: dict[int, float] = {}
+COOLDOWN_SECONDS = 30
+
+
+# --- Проверка подписи Telegram WebApp (initData) ---
+
+def verify_telegram_init_data(init_data: str) -> dict | None:
+    if not init_data or not BOT_TOKEN:
+        return None
+    parsed = dict(parse_qsl(init_data, keep_blank_values=True))
+    received_hash = parsed.pop("hash", None)
+    if not received_hash:
+        return None
+
+    data_check_string = "\n".join(f"{k}={v}" for k, v in sorted(parsed.items()))
+    secret_key = hmac.new(b"WebAppData", BOT_TOKEN.encode(), hashlib.sha256).digest()
+    calc_hash = hmac.new(secret_key, data_check_string.encode(), hashlib.sha256).hexdigest()
+
+    if not hmac.compare_digest(calc_hash, received_hash):
+        return None
+
+    user_raw = parsed.get("user")
+    if not user_raw:
+        return None
+    try:
+        return json.loads(user_raw)
+    except Exception:
+        return None
+
+
+def format_tg_user(user: dict) -> str:
+    uid = user.get("id", 0)
+    uname = f"@{user['username']}" if user.get("username") else "без юзернейма"
+    return f"{uname} (ID: {uid})"
+
+
+def get_auth_user(request: web.Request) -> dict | None:
+    init_data = request.headers.get("X-Telegram-Init-Data", "")
+    return verify_telegram_init_data(init_data)
 
 
 # --- База данных ---
@@ -146,7 +191,7 @@ async def global_error_handler(event: ErrorEvent):
     return True
 
 
-# --- Проверка книги через Groq (для API мини-приложения) ---
+# --- Проверка книги через Groq ---
 
 async def get_active_groq_model(user_info: str) -> str | None:
     global cached_groq_model
@@ -238,17 +283,12 @@ async def verify_and_summarize_book(user_text: str, user_info: str) -> dict:
         return {"is_book": False, "error": True}
 
 
-# --- Единственный интерфейс бота: запуск Mini App ---
+# --- Бот: только кнопка запуска Mini App ---
 
 def launch_webapp_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [
-                InlineKeyboardButton(
-                    text="Открыть мини-приложение",
-                    web_app=WebAppInfo(url=WEBAPP_URL),
-                )
-            ]
+            [InlineKeyboardButton(text="Открыть мини-приложение", web_app=WebAppInfo(url=WEBAPP_URL))]
         ]
     )
 
@@ -257,8 +297,7 @@ def launch_webapp_kb() -> InlineKeyboardMarkup:
 async def cmd_start(message: Message):
     text = (
         "<b>Книги для стрима</b>\n\n"
-        "Весь интерфейс переехал в мини-приложение. "
-        "Нажмите на кнопку ниже, чтобы предложить книгу, связаться с создателем или открыть админку."
+        "Нажмите на кнопку ниже, чтобы открыть мини-приложение, предложить книгу или связаться с создателем."
     )
     await message.answer(text, reply_markup=launch_webapp_kb(), parse_mode="HTML")
 
@@ -271,20 +310,193 @@ async def any_message_to_webapp(message: Message):
     )
 
 
-# --- Веб-сервер для Render и Mini App ---
+# --- API для Mini App ---
 
-async def health_check(request):
+async def health_check(request: web.Request):
     return web.Response(text="Bot is alive")
 
 
-async def serve_webapp(request):
-    return web.FileResponse("webapp.html")
+async def serve_webapp(request: web.Request):
+    return web.FileResponse(os.path.join(BASE_DIR, "webapp.html"))
+
+
+async def api_me(request: web.Request):
+    user = get_auth_user(request)
+    if not user:
+        return web.json_response({"error": "Недействительная подпись Telegram. Откройте приложение через бота."}, status=401)
+
+    is_admin = int(user.get("id", 0)) == ADMIN_ID
+    books = await get_books()
+    contact = await get_setting("creator_contact", "Контакт пока не указан.")
+    act_logs = await get_logs("action") if is_admin else []
+    err_logs = await get_logs("error") if is_admin else []
+
+    return web.json_response({
+        "is_admin": is_admin,
+        "user_info": format_tg_user(user),
+        "creator_contact": contact,
+        "books_count": len(books),
+        "action_logs_count": len(act_logs),
+        "error_logs_count": len(err_logs),
+    })
+
+
+async def api_suggest(request: web.Request):
+    user = get_auth_user(request)
+    if not user:
+        return web.json_response({"error": "Нет авторизации Telegram"}, status=401)
+
+    body = await request.json()
+    text = str(body.get("text", "")).strip()
+    if len(text) < 2 or len(text) > 150:
+        return web.json_response({"error": "Напишите коротко: только название книги и автора."}, status=400)
+
+    uid = int(user["id"])
+    user_info = format_tg_user(user)
+    now = time.time()
+    if now - user_cooldowns.get(uid, 0) < COOLDOWN_SECONDS:
+        return web.json_response({"error": "Подождите немного перед отправкой следующей книги."}, status=429)
+
+    user_cooldowns[uid] = now
+    result = await verify_and_summarize_book(text, user_info)
+
+    if result.get("error"):
+        await add_log("action", user_info, f"Запрос: «{text}» | Итог: ошибка API")
+        return web.json_response({"error": "Ошибка проверки. Попробуйте ещё раз через минуту."}, status=502)
+
+    if not result.get("is_book"):
+        await add_log("action", user_info, f"Запрос: «{text}» | Итог: отклонено ИИ (не книга)")
+        return web.json_response(
+            {"error": "Это не похоже на книгу. Напишите только название существующей книги (можно с автором)."},
+            status=400,
+        )
+
+    title = result.get("title", text)
+    author = result.get("author", "Не указан")
+    summary = result.get("summary", "Описание отсутствует.")
+    await add_log("action", user_info, f"Запрос: «{text}» | Найдено: {title} — {author} (ожидает подтверждения)")
+
+    return web.json_response({"title": title, "author": author, "summary": summary})
+
+
+async def api_confirm(request: web.Request):
+    user = get_auth_user(request)
+    if not user:
+        return web.json_response({"error": "Нет авторизации Telegram"}, status=401)
+
+    body = await request.json()
+    title = str(body.get("title", "")).strip()
+    author = str(body.get("author", "Не указан")).strip()
+    summary = str(body.get("summary", "")).strip()
+    if not title:
+        return web.json_response({"error": "Не передано название книги"}, status=400)
+
+    user_info = format_tg_user(user)
+    await add_book(title, author, summary, user_info)
+    await add_log("action", user_info, f"Подтвердил добавление: {title} — {author}")
+    return web.json_response({"ok": True})
+
+
+async def api_cancel_confirm(request: web.Request):
+    user = get_auth_user(request)
+    if not user:
+        return web.json_response({"error": "Нет авторизации Telegram"}, status=401)
+
+    body = await request.json()
+    title = str(body.get("title", "неизвестно"))
+    user_cooldowns.pop(int(user["id"]), None)
+    await add_log("action", format_tg_user(user), f"Отменил выбор (нажал Нет): {title}")
+    return web.json_response({"ok": True})
+
+
+async def api_get_books(request: web.Request):
+    user = get_auth_user(request)
+    if not user or int(user.get("id", 0)) != ADMIN_ID:
+        return web.json_response({"error": "Нет доступа"}, status=403)
+
+    rows = await get_books()
+    books = [
+        {"id": r[0], "title": r[1], "author": r[2], "summary": r[3], "suggested_by": r[4]}
+        for r in rows
+    ]
+    return web.json_response({"books": books})
+
+
+async def api_delete_book(request: web.Request):
+    user = get_auth_user(request)
+    if not user or int(user.get("id", 0)) != ADMIN_ID:
+        return web.json_response({"error": "Нет доступа"}, status=403)
+
+    book_id = int(request.match_info["book_id"])
+    await delete_book(book_id)
+    return web.json_response({"ok": True})
+
+
+async def api_clear_books(request: web.Request):
+    user = get_auth_user(request)
+    if not user or int(user.get("id", 0)) != ADMIN_ID:
+        return web.json_response({"error": "Нет доступа"}, status=403)
+
+    await clear_books()
+    return web.json_response({"ok": True})
+
+
+async def api_get_logs(request: web.Request):
+    user = get_auth_user(request)
+    if not user or int(user.get("id", 0)) != ADMIN_ID:
+        return web.json_response({"error": "Нет доступа"}, status=403)
+
+    log_type = request.query.get("type", "action")
+    rows = await get_logs(log_type)
+    logs = [
+        {"id": r[0], "user_info": r[1], "message": r[2], "created_at": r[3]}
+        for r in rows
+    ]
+    return web.json_response({"logs": logs})
+
+
+async def api_clear_logs(request: web.Request):
+    user = get_auth_user(request)
+    if not user or int(user.get("id", 0)) != ADMIN_ID:
+        return web.json_response({"error": "Нет доступа"}, status=403)
+
+    body = await request.json()
+    log_type = str(body.get("type", "action"))
+    await clear_logs(log_type)
+    return web.json_response({"ok": True})
+
+
+async def api_set_contact(request: web.Request):
+    user = get_auth_user(request)
+    if not user or int(user.get("id", 0)) != ADMIN_ID:
+        return web.json_response({"error": "Нет доступа"}, status=403)
+
+    body = await request.json()
+    contact = str(body.get("contact", "")).strip()
+    if not contact:
+        return web.json_response({"error": "Укажите контакт"}, status=400)
+
+    await set_setting("creator_contact", contact)
+    return web.json_response({"ok": True})
 
 
 async def start_web_server():
     app = web.Application()
     app.router.add_get("/", health_check)
     app.router.add_get("/webapp", serve_webapp)
+    app.router.add_get("/webapp/", serve_webapp)
+
+    app.router.add_get("/api/me", api_me)
+    app.router.add_post("/api/suggest", api_suggest)
+    app.router.add_post("/api/confirm", api_confirm)
+    app.router.add_post("/api/cancel_confirm", api_cancel_confirm)
+    app.router.add_get("/api/books", api_get_books)
+    app.router.add_delete("/api/books/{book_id}", api_delete_book)
+    app.router.add_post("/api/books/clear", api_clear_books)
+    app.router.add_get("/api/logs", api_get_logs)
+    app.router.add_post("/api/logs/clear", api_clear_logs)
+    app.router.add_post("/api/settings/contact", api_set_contact)
+
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, "0.0.0.0", PORT)
@@ -298,13 +510,9 @@ async def main():
     await start_web_server()
     await bot.delete_webhook(drop_pending_updates=True)
 
-    # Устанавливаем кнопку запуска Mini App слева от поля ввода
     try:
         await bot.set_chat_menu_button(
-            menu_button=MenuButtonWebApp(
-                text="Книги",
-                web_app=WebAppInfo(url=WEBAPP_URL),
-            )
+            menu_button=MenuButtonWebApp(text="Книги", web_app=WebAppInfo(url=WEBAPP_URL))
         )
     except TelegramBadRequest as e:
         await add_log("error", "Система", f"Не удалось задать MenuButton: {e}")
