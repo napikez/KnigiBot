@@ -1,0 +1,983 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Книги для стрима — Telegram Mini App</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <style>
+    :root {
+      --tg-bg: #17212b;
+      --tg-secondary-bg: #0e1621;
+      --tg-section-bg: #1e2c3a;
+      --tg-text: #f5f5f5;
+      --tg-hint: #7f91a4;
+      --tg-accent: #5288c1;
+      --tg-accent-hover: #4677ab;
+      --tg-button-text: #ffffff;
+      --tg-border: rgba(255, 255, 255, 0.08);
+      --tg-danger: #e56b6f;
+      --tg-success: #4bb34b;
+      --tg-warning: #f5a623;
+    }
+
+    body.light-theme {
+      --tg-bg: #ffffff;
+      --tg-secondary-bg: #f1f3f5;
+      --tg-section-bg: #ffffff;
+      --tg-text: #1c1e21;
+      --tg-hint: #707579;
+      --tg-accent: #3390ec;
+      --tg-accent-hover: #297fd6;
+      --tg-button-text: #ffffff;
+      --tg-border: rgba(0, 0, 0, 0.08);
+      --tg-danger: #e53935;
+      --tg-success: #31b545;
+      --tg-warning: #e09115;
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: var(--tg-secondary-bg);
+      color: var(--tg-text);
+      margin: 0;
+      min-height: 100vh;
+      transition: background-color 0.25s ease, color 0.25s ease;
+    }
+
+    .tg-app-shell {
+      max-width: 440px;
+      margin: 0 auto;
+      min-height: 100vh;
+      background-color: transparent;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      z-index: 1;
+    }
+
+    body.light-theme .tg-app-shell {
+      background-color: var(--tg-bg);
+    }
+
+    #bgVideoWrap {
+      position: fixed;
+      inset: 0;
+      max-width: 440px;
+      margin: 0 auto;
+      z-index: 0;
+      overflow: hidden;
+      pointer-events: none;
+      background-color: var(--tg-bg);
+      transition: opacity 0.3s ease;
+    }
+
+    body.light-theme #bgVideoWrap {
+      opacity: 0;
+    }
+
+    #bgVideo {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    #bgOverlay {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(180deg, rgba(14, 22, 33, 0.35) 0%, rgba(14, 22, 33, 0.55) 100%);
+    }
+
+    #loaderOverlay {
+      position: fixed;
+      inset: 0;
+      max-width: 440px;
+      margin: 0 auto;
+      z-index: 60;
+      background-color: #0e1621;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      transition: opacity 0.35s ease, visibility 0.35s ease;
+    }
+
+    #loaderOverlay.hidden-loader {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+
+    #loaderVideo {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    .tg-card {
+      background-color: rgba(30, 44, 58, 0.72);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid var(--tg-border);
+      border-radius: 16px;
+      transition: transform 0.15s ease, border-color 0.2s ease;
+    }
+
+    body.light-theme .tg-card {
+      background-color: var(--tg-section-bg);
+      backdrop-filter: none;
+    }
+
+    .tg-btn-primary {
+      background-color: var(--tg-accent);
+      color: var(--tg-button-text);
+      border-radius: 12px;
+      font-weight: 600;
+      transition: background-color 0.15s ease, transform 0.1s ease, opacity 0.15s ease;
+    }
+    .tg-btn-primary:hover:not(:disabled) { background-color: var(--tg-accent-hover); }
+    .tg-btn-primary:active:not(:disabled) { transform: scale(0.98); }
+    .tg-btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    .tg-btn-secondary {
+      background-color: rgba(127, 145, 164, 0.14);
+      color: var(--tg-text);
+      border-radius: 12px;
+      font-weight: 500;
+    }
+    .tg-btn-secondary:hover { background-color: rgba(127, 145, 164, 0.22); }
+
+    .tg-btn-danger {
+      background-color: rgba(229, 107, 111, 0.14);
+      color: var(--tg-danger);
+      border-radius: 12px;
+      font-weight: 600;
+    }
+    .tg-btn-danger:hover { background-color: rgba(229, 107, 111, 0.24); }
+
+    .tg-input {
+      background-color: var(--tg-secondary-bg);
+      color: var(--tg-text);
+      border: 1px solid var(--tg-border);
+      border-radius: 12px;
+      outline: none;
+    }
+    .tg-input:focus { border-color: var(--tg-accent); }
+    .tg-hint { color: var(--tg-hint); }
+
+    @keyframes fadeSlideUp {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .view-animate { animation: fadeSlideUp 0.22s ease-out; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .spinner { animation: spin 0.9s linear infinite; }
+  </style>
+</head>
+<body>
+  <!-- Фоновое видео (2.5D параллакс) -->
+  <div id="bgVideoWrap">
+    <video id="bgVideo" src="/static/bg.mp4" autoplay loop muted playsinline></video>
+    <div id="bgOverlay"></div>
+  </div>
+
+  <!-- Экран загрузки (ч/б анимация) -->
+  <div id="loaderOverlay">
+    <video id="loaderVideo" src="/static/loader.mp4" autoplay loop muted playsinline></video>
+  </div>
+
+  <div class="tg-app-shell">
+    <!-- Шапка -->
+    <header class="px-4 py-3 flex items-center justify-between border-b sticky top-0 z-20" style="background-color: rgba(23, 33, 43, 0.78); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border-color: var(--tg-border);">
+      <div class="flex items-center gap-2.5">
+        <button id="headerBackBtn" class="hidden p-1.5 -ml-1.5 rounded-full hover:opacity-80" style="color: var(--tg-accent);" aria-label="Назад">
+          <i data-lucide="chevron-left" class="w-6 h-6"></i>
+        </button>
+        <div>
+          <h1 id="headerTitle" class="text-base font-bold leading-tight">Книжный бот</h1>
+          <p id="headerSubtitle" class="text-xs tg-hint">загрузка...</p>
+        </div>
+      </div>
+      <div class="flex items-center gap-2">
+        <div id="cooldownBadge" class="hidden items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium" style="background-color: rgba(245, 166, 35, 0.15); color: var(--tg-warning);">
+          <i data-lucide="clock" class="w-3.5 h-3.5"></i>
+          <span id="cooldownTimer">30с</span>
+        </div>
+        <button id="toggleThemeBtn" class="p-2 rounded-full tg-hint hover:opacity-80" title="Сменить тему">
+          <i id="themeIcon" data-lucide="sun" class="w-4 h-4"></i>
+        </button>
+      </div>
+    </header>
+
+    <!-- Контент -->
+    <main id="appContent" class="flex-1 p-4 pb-8 overflow-y-auto"></main>
+
+    <!-- Тост -->
+    <div id="toast" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl text-sm font-medium shadow-lg opacity-0 pointer-events-none transition-all duration-200 flex items-center gap-2" style="background-color: var(--tg-section-bg); border: 1px solid var(--tg-border); color: var(--tg-text); max-width: 90%;">
+      <i id="toastIcon" data-lucide="check-circle-2" class="w-4 h-4 shrink-0" style="color: var(--tg-success);"></i>
+      <span id="toastText">Готово</span>
+    </div>
+
+    <!-- Модалка подтверждения -->
+    <div id="confirmModal" class="fixed inset-0 z-50 hidden items-center justify-center p-4" style="background-color: rgba(0, 0, 0, 0.6); backdrop-filter: blur(2px);">
+      <div class="tg-card w-full max-w-xs p-5 shadow-2xl view-animate">
+        <h3 id="modalTitle" class="text-base font-bold mb-1.5">Подтверждение</h3>
+        <p id="modalDesc" class="text-sm tg-hint mb-5">Вы уверены?</p>
+        <div class="flex gap-2.5">
+          <button id="modalCancelBtn" class="tg-btn-secondary flex-1 py-2.5 text-sm">Отмена</button>
+          <button id="modalConfirmBtn" class="tg-btn-danger flex-1 py-2.5 text-sm">Удалить</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const BOOKS_PER_PAGE = 5;
+    const LOGS_PER_PAGE = 8;
+    const COOLDOWN_SECONDS = 30;
+
+    const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+    if (tg) {
+      tg.ready();
+      tg.expand();
+      if (tg.colorScheme === 'light') {
+        document.body.classList.add('light-theme');
+      }
+    }
+
+    const state = {
+      loading: true,
+      authError: null,
+      isAdmin: false,
+      userInfo: '',
+      creatorContact: 'Контакт пока не указан.',
+      booksCount: 0,
+      actionLogsCount: 0,
+      errorLogsCount: 0,
+      books: [],
+      logs: { action: [], error: [] },
+      view: 'main_menu',
+      booksPage: 0,
+      logsType: 'action',
+      logsPage: 0,
+      cooldownUntil: 0,
+      pendingBook: null,
+      isCheckingBook: false,
+      isSavingBook: false,
+      checkError: null,
+      isLight: document.body.classList.contains('light-theme')
+    };
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    async function apiFetch(path, options = {}) {
+      const initData = tg ? tg.initData : '';
+      const headers = {
+        'Content-Type': 'application/json',
+        'X-Telegram-Init-Data': initData,
+        ...(options.headers || {})
+      };
+      const resp = await fetch(path, { ...options, headers });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        throw new Error(data.error || `Ошибка сервера (${resp.status})`);
+      }
+      return data;
+    }
+
+    let toastTimeout = null;
+    function showToast(text, type = 'success') {
+      const toast = document.getElementById('toast');
+      const toastText = document.getElementById('toastText');
+      const toastIcon = document.getElementById('toastIcon');
+      toastText.textContent = text;
+      toastIcon.setAttribute('data-lucide', type === 'error' ? 'alert-circle' : 'check-circle-2');
+      toastIcon.style.color = type === 'error' ? 'var(--tg-danger)' : 'var(--tg-success)';
+      lucide.createIcons();
+      toast.classList.remove('opacity-0', 'pointer-events-none');
+      clearTimeout(toastTimeout);
+      toastTimeout = setTimeout(() => {
+        toast.classList.add('opacity-0', 'pointer-events-none');
+      }, 2800);
+    }
+
+    function openConfirmModal(title, desc, confirmText, onConfirm) {
+      const modal = document.getElementById('confirmModal');
+      document.getElementById('modalTitle').textContent = title;
+      document.getElementById('modalDesc').textContent = desc;
+      const confirmBtn = document.getElementById('modalConfirmBtn');
+      confirmBtn.textContent = confirmText;
+
+      const close = () => {
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+      };
+      document.getElementById('modalCancelBtn').onclick = close;
+      confirmBtn.onclick = () => { close(); onConfirm(); };
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    setInterval(() => {
+      const badge = document.getElementById('cooldownBadge');
+      const timerEl = document.getElementById('cooldownTimer');
+      const remaining = Math.ceil((state.cooldownUntil - Date.now()) / 1000);
+      if (remaining > 0) {
+        badge.classList.remove('hidden');
+        badge.classList.add('flex');
+        timerEl.textContent = `${remaining}с`;
+      } else {
+        badge.classList.add('hidden');
+        badge.classList.remove('flex');
+      }
+    }, 500);
+
+    async function loadMe() {
+      state.loading = true;
+      state.authError = null;
+      render();
+      try {
+        const data = await apiFetch('/api/me');
+        state.isAdmin = Boolean(data.is_admin);
+        state.userInfo = data.user_info || '';
+        state.creatorContact = data.creator_contact || 'Контакт пока не указан.';
+        state.booksCount = data.books_count || 0;
+        state.actionLogsCount = data.action_logs_count || 0;
+        state.errorLogsCount = data.error_logs_count || 0;
+      } catch (e) {
+        state.authError = e.message;
+      } finally {
+        state.loading = false;
+        render();
+        const loader = document.getElementById('loaderOverlay');
+        if (loader) {
+          setTimeout(() => loader.classList.add('hidden-loader'), 350);
+        }
+      }
+    }
+
+    function navigate(view, opts = {}) {
+      state.view = view;
+      if (opts.logsType) state.logsType = opts.logsType;
+      if (typeof opts.booksPage === 'number') state.booksPage = opts.booksPage;
+      if (typeof opts.logsPage === 'number') state.logsPage = opts.logsPage;
+      state.checkError = null;
+      render();
+    }
+
+    function goBack() {
+      if (['admin_books', 'admin_logs', 'admin_set_contact'].includes(state.view)) {
+        navigate('admin_panel');
+      } else if (state.view === 'confirming_book') {
+        navigate('suggest_book');
+      } else {
+        loadMe().then(() => navigate('main_menu'));
+      }
+    }
+
+    function render() {
+      const container = document.getElementById('appContent');
+      const backBtn = document.getElementById('headerBackBtn');
+      const headerTitle = document.getElementById('headerTitle');
+      const headerSub = document.getElementById('headerSubtitle');
+
+      backBtn.classList.toggle('hidden', state.view === 'main_menu' || state.loading);
+
+      if (state.loading) {
+        headerTitle.textContent = 'Книжный бот';
+        headerSub.textContent = 'подключение...';
+        container.innerHTML = `
+          <div class="py-16 flex flex-col items-center justify-center gap-3 tg-hint">
+            <i data-lucide="loader-2" class="w-8 h-8 spinner" style="color: var(--tg-accent);"></i>
+            <span class="text-sm">Загрузка данных...</span>
+          </div>
+        `;
+        lucide.createIcons();
+        return;
+      }
+
+      if (state.authError) {
+        headerTitle.textContent = 'Книжный бот';
+        headerSub.textContent = 'ошибка доступа';
+        container.innerHTML = `
+          <div class="tg-card p-6 text-center space-y-3 view-animate">
+            <i data-lucide="shield-alert" class="w-10 h-10 mx-auto" style="color: var(--tg-danger);"></i>
+            <div class="font-bold text-base">Откройте через Telegram</div>
+            <p class="text-xs tg-hint leading-relaxed">${escapeHtml(state.authError)}</p>
+            <button id="retryAuthBtn" class="tg-btn-primary px-5 py-2.5 text-sm">Повторить</button>
+          </div>
+        `;
+        document.getElementById('retryAuthBtn').onclick = loadMe;
+        lucide.createIcons();
+        return;
+      }
+
+      const titles = {
+        main_menu: ['Книжный бот', state.isAdmin ? 'режим администратора' : 'главное меню'],
+        suggest_book: ['Предложить книгу', 'заявка на стрим'],
+        confirming_book: ['Подтверждение', 'проверка данных'],
+        creator_contact: ['Личка создателя', 'связь с автором'],
+        admin_panel: ['Админ-панель', `книг в очереди: ${state.booksCount}`],
+        admin_books: ['Список книг', `всего: ${state.books.length}`],
+        admin_logs: [state.logsType === 'error' ? 'Логи ошибок' : 'Логи книг', `записей: ${state.logs[state.logsType].length}`],
+        admin_set_contact: ['Личка создателя', 'настройка контакта']
+      };
+      const [t, s] = titles[state.view] || ['Книжный бот', 'мини-приложение'];
+      headerTitle.textContent = t;
+      headerSub.textContent = s;
+
+      if (state.view === 'main_menu') renderMainMenu(container);
+      else if (state.view === 'suggest_book') renderSuggestBook(container);
+      else if (state.view === 'confirming_book') renderConfirmBook(container);
+      else if (state.view === 'creator_contact') renderCreatorContact(container);
+      else if (state.view === 'admin_panel') renderAdminPanel(container);
+      else if (state.view === 'admin_books') renderAdminBooks(container);
+      else if (state.view === 'admin_logs') renderAdminLogs(container);
+      else if (state.view === 'admin_set_contact') renderAdminSetContact(container);
+
+      lucide.createIcons();
+    }
+
+    function renderMainMenu(el) {
+      el.innerHTML = `
+        <div class="view-animate space-y-4">
+          <div class="tg-card p-5">
+            <div class="flex items-start gap-3.5">
+              <div class="w-12 h-12 rounded-2xl flex items-center justify-center shrink-0" style="background: linear-gradient(135deg, rgba(82, 136, 193, 0.25), rgba(123, 97, 255, 0.25)); color: var(--tg-accent);">
+                <i data-lucide="book-open" class="w-6 h-6"></i>
+              </div>
+              <div>
+                <h2 class="text-lg font-bold mb-1">Главное меню</h2>
+                <p class="text-sm tg-hint leading-relaxed">
+                  Здесь можно предложить книгу для стрима или связаться с создателем.
+                </p>
+              </div>
+            </div>
+            <div class="mt-4 pt-3.5 border-t flex items-center justify-between text-xs tg-hint" style="border-color: var(--tg-border);">
+              <span>В очереди на стрим: <strong style="color: var(--tg-text);">${state.booksCount}</strong></span>
+              <span class="flex items-center gap-1"><i data-lucide="check-circle-2" class="w-3.5 h-3.5" style="color: var(--tg-accent);"></i> Приём заявок открыт</span>
+            </div>
+          </div>
+
+          <div class="space-y-2.5">
+            <button id="btnSuggestBook" class="tg-card w-full p-4 flex items-center justify-between text-left" style="border-color: rgba(82, 136, 193, 0.35);">
+              <div class="flex items-center gap-3.5">
+                <div class="w-10 h-10 rounded-xl flex items-center justify-center" style="background-color: rgba(82, 136, 193, 0.16); color: var(--tg-accent);">
+                  <i data-lucide="plus-circle" class="w-5 h-5"></i>
+                </div>
+                <div>
+                  <div class="font-semibold text-sm">Предложить книгу</div>
+                  <div class="text-xs tg-hint">Добавить книгу в очередь на стрим</div>
+                </div>
+              </div>
+              <i data-lucide="chevron-right" class="w-5 h-5 tg-hint"></i>
+            </button>
+
+            <button id="btnCreatorContact" class="tg-card w-full p-4 flex items-center justify-between text-left">
+              <div class="flex items-center gap-3.5">
+                <div class="w-10 h-10 rounded-xl flex items-center justify-center" style="background-color: rgba(75, 179, 75, 0.14); color: var(--tg-success);">
+                  <i data-lucide="send" class="w-5 h-5"></i>
+                </div>
+                <div>
+                  <div class="font-semibold text-sm">Личка создателя</div>
+                  <div class="text-xs tg-hint">${escapeHtml(state.creatorContact)}</div>
+                </div>
+              </div>
+              <i data-lucide="chevron-right" class="w-5 h-5 tg-hint"></i>
+            </button>
+
+            ${state.isAdmin ? `
+              <button id="btnAdminPanel" class="tg-card w-full p-4 flex items-center justify-between text-left">
+                <div class="flex items-center gap-3.5">
+                  <div class="w-10 h-10 rounded-xl flex items-center justify-center" style="background-color: rgba(245, 166, 35, 0.15); color: var(--tg-warning);">
+                    <i data-lucide="shield" class="w-5 h-5"></i>
+                  </div>
+                  <div>
+                    <div class="font-semibold text-sm">Админ-панель</div>
+                    <div class="text-xs tg-hint">Книги, логи ошибок и настройки</div>
+                  </div>
+                </div>
+                <i data-lucide="chevron-right" class="w-5 h-5 tg-hint"></i>
+              </button>
+            ` : ''}
+          </div>
+        </div>
+      `;
+
+      document.getElementById('btnSuggestBook').onclick = () => navigate('suggest_book');
+      document.getElementById('btnCreatorContact').onclick = () => navigate('creator_contact');
+      if (state.isAdmin) {
+        document.getElementById('btnAdminPanel').onclick = async () => {
+          await loadMe();
+          navigate('admin_panel');
+        };
+      }
+    }
+
+    function renderSuggestBook(el) {
+      el.innerHTML = `
+        <div class="view-animate space-y-4">
+          <div class="tg-card p-4 space-y-3">
+            <div class="flex items-center gap-2 text-sm font-semibold">
+              <i data-lucide="book-marked" class="w-4 h-4" style="color: var(--tg-accent);"></i>
+              <span>Какую книгу предложить?</span>
+            </div>
+            <p class="text-xs tg-hint leading-relaxed">
+              Напишите название книги (желательно с автором). Бот принимает только реально существующие книги — спам и посторонние сообщения отклоняются.
+            </p>
+            <div>
+              <input id="bookInput" type="text" maxlength="150" placeholder="Например: Пикник на обочине — Стругацкие" class="tg-input w-full px-3.5 py-3 text-sm" />
+              <div class="flex justify-between mt-1.5 text-[11px] tg-hint">
+                <span>От 2 до 150 символов</span>
+                <span id="charCount">0 / 150</span>
+              </div>
+            </div>
+            ${state.checkError ? `
+              <div class="p-3 rounded-xl text-xs flex items-start gap-2" style="background-color: rgba(229, 107, 111, 0.12); color: var(--tg-danger);">
+                <i data-lucide="alert-triangle" class="w-4 h-4 shrink-0 mt-0.5"></i>
+                <span>${escapeHtml(state.checkError)}</span>
+              </div>
+            ` : ''}
+            <button id="submitBookBtn" class="tg-btn-primary w-full py-3 text-sm flex items-center justify-center gap-2" ${state.isCheckingBook ? 'disabled' : ''}>
+              ${state.isCheckingBook
+                ? `<i data-lucide="loader-2" class="w-4 h-4 spinner"></i><span>Проверяю книгу...</span>`
+                : `<i data-lucide="search" class="w-4 h-4"></i><span>Проверить и предложить</span>`}
+            </button>
+          </div>
+        </div>
+      `;
+
+      const input = document.getElementById('bookInput');
+      const countEl = document.getElementById('charCount');
+      input.oninput = () => { countEl.textContent = `${input.value.length} / 150`; };
+
+      document.getElementById('submitBookBtn').onclick = async () => {
+        const text = input.value.trim();
+        if (text.length < 2 || text.length > 150) {
+          state.checkError = 'Напишите коротко: только название книги и автора (от 2 до 150 символов).';
+          render();
+          return;
+        }
+        state.isCheckingBook = true;
+        state.checkError = null;
+        render();
+
+        try {
+          const res = await apiFetch('/api/suggest', {
+            method: 'POST',
+            body: JSON.stringify({ text })
+          });
+          state.cooldownUntil = Date.now() + COOLDOWN_SECONDS * 1000;
+          state.pendingBook = {
+            title: res.title,
+            author: res.author,
+            summary: res.summary
+          };
+          state.isCheckingBook = false;
+          navigate('confirming_book');
+        } catch (e) {
+          state.isCheckingBook = false;
+          state.checkError = e.message;
+          render();
+        }
+      };
+    }
+
+    function renderConfirmBook(el) {
+      const b = state.pendingBook;
+      if (!b) { navigate('suggest_book'); return; }
+
+      el.innerHTML = `
+        <div class="view-animate space-y-4">
+          <div class="tg-card p-5 space-y-3.5">
+            <div class="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider" style="color: var(--tg-accent);">
+              <i data-lucide="sparkles" class="w-4 h-4"></i>
+              <span>Вы имели в виду эту книгу?</span>
+            </div>
+            <div>
+              <h2 class="text-lg font-bold leading-snug">${escapeHtml(b.title)}</h2>
+              <p class="text-sm tg-hint mt-0.5">${escapeHtml(b.author)}</p>
+            </div>
+            <div class="p-3.5 rounded-xl text-sm leading-relaxed" style="background-color: var(--tg-secondary-bg);">
+              <span class="text-xs font-semibold block mb-1 tg-hint">О чём книга:</span>
+              ${escapeHtml(b.summary)}
+            </div>
+            <div class="grid grid-cols-2 gap-2.5 pt-1">
+              <button id="confirmNoBtn" class="tg-btn-secondary py-3 text-sm flex items-center justify-center gap-1.5" ${state.isSavingBook ? 'disabled' : ''}>
+                <i data-lucide="x" class="w-4 h-4"></i>
+                <span>Нет, уточнить</span>
+              </button>
+              <button id="confirmYesBtn" class="tg-btn-primary py-3 text-sm flex items-center justify-center gap-1.5" ${state.isSavingBook ? 'disabled' : ''}>
+                <i data-lucide="check" class="w-4 h-4"></i>
+                <span>${state.isSavingBook ? 'Сохраняю...' : 'Да, добавить'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      document.getElementById('confirmYesBtn').onclick = async () => {
+        state.isSavingBook = true;
+        render();
+        try {
+          await apiFetch('/api/confirm', {
+            method: 'POST',
+            body: JSON.stringify(b)
+          });
+          state.pendingBook = null;
+          state.isSavingBook = false;
+          state.booksCount += 1;
+          showToast('Книга сохранена в список!');
+          navigate('main_menu');
+        } catch (e) {
+          state.isSavingBook = false;
+          showToast(e.message, 'error');
+          render();
+        }
+      };
+
+      document.getElementById('confirmNoBtn').onclick = async () => {
+        try {
+          await apiFetch('/api/cancel_confirm', {
+            method: 'POST',
+            body: JSON.stringify({ title: b.title })
+          });
+        } catch {}
+        state.cooldownUntil = 0;
+        state.pendingBook = null;
+        navigate('suggest_book');
+      };
+    }
+
+    function renderCreatorContact(el) {
+      const contact = state.creatorContact || 'Контакт пока не указан.';
+      el.innerHTML = `
+        <div class="view-animate space-y-4">
+          <div class="tg-card p-6 text-center space-y-4">
+            <div class="w-16 h-16 rounded-full mx-auto flex items-center justify-center" style="background: linear-gradient(135deg, #5288c1, #4bb34b); color: #fff;">
+              <i data-lucide="message-circle" class="w-8 h-8"></i>
+            </div>
+            <div>
+              <h2 class="text-lg font-bold">Личка админа</h2>
+              <p class="text-sm tg-hint mt-1">По вопросам стримов, сотрудничества и предложений</p>
+            </div>
+            <div class="p-3.5 rounded-xl font-mono text-sm font-semibold select-all" style="background-color: var(--tg-secondary-bg); color: var(--tg-accent);">
+              ${escapeHtml(contact)}
+            </div>
+            <button id="copyContactBtn" class="tg-btn-primary w-full py-3 text-sm flex items-center justify-center gap-2">
+              <i data-lucide="copy" class="w-4 h-4"></i>
+              <span>Скопировать контакт</span>
+            </button>
+          </div>
+        </div>
+      `;
+
+      document.getElementById('copyContactBtn').onclick = () => {
+        try {
+          if (navigator.clipboard) navigator.clipboard.writeText(contact);
+          else {
+            const ta = document.createElement('textarea');
+            ta.value = contact;
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand('copy');
+            ta.remove();
+          }
+          showToast('Контакт скопирован');
+        } catch {
+          showToast('Скопируйте контакт вручную', 'error');
+        }
+      };
+    }
+
+    function renderAdminPanel(el) {
+      if (!state.isAdmin) { navigate('main_menu'); return; }
+      el.innerHTML = `
+        <div class="view-animate space-y-4">
+          <div class="grid grid-cols-3 gap-2.5">
+            <div class="tg-card p-3.5 text-center">
+              <div class="text-xl font-bold" style="color: var(--tg-accent);">${state.booksCount}</div>
+              <div class="text-[11px] tg-hint mt-0.5">Книг</div>
+            </div>
+            <div class="tg-card p-3.5 text-center">
+              <div class="text-xl font-bold" style="color: var(--tg-success);">${state.actionLogsCount}</div>
+              <div class="text-[11px] tg-hint mt-0.5">Логи книг</div>
+            </div>
+            <div class="tg-card p-3.5 text-center">
+              <div class="text-xl font-bold" style="color: var(--tg-danger);">${state.errorLogsCount}</div>
+              <div class="text-[11px] tg-hint mt-0.5">Ошибок</div>
+            </div>
+          </div>
+
+          <div class="space-y-2.5">
+            <button id="admBooksBtn" class="tg-card w-full p-4 flex items-center justify-between text-left">
+              <div class="flex items-center gap-3">
+                <i data-lucide="library" class="w-5 h-5" style="color: var(--tg-accent);"></i>
+                <div>
+                  <div class="font-semibold text-sm">Список книг</div>
+                  <div class="text-xs tg-hint">Просмотр, удаление и очистка</div>
+                </div>
+              </div>
+              <i data-lucide="chevron-right" class="w-5 h-5 tg-hint"></i>
+            </button>
+
+            <div class="grid grid-cols-2 gap-2.5">
+              <button id="admActionLogsBtn" class="tg-card p-4 text-left space-y-1.5">
+                <i data-lucide="scroll-text" class="w-5 h-5" style="color: var(--tg-success);"></i>
+                <div class="font-semibold text-sm">Логи книг</div>
+                <div class="text-xs tg-hint">${state.actionLogsCount} записей</div>
+              </button>
+              <button id="admErrorLogsBtn" class="tg-card p-4 text-left space-y-1.5">
+                <i data-lucide="bug" class="w-5 h-5" style="color: var(--tg-danger);"></i>
+                <div class="font-semibold text-sm">Логи ошибок</div>
+                <div class="text-xs tg-hint">${state.errorLogsCount} записей</div>
+              </button>
+            </div>
+
+            <button id="admSetContactBtn" class="tg-card w-full p-4 flex items-center justify-between text-left">
+              <div class="flex items-center gap-3">
+                <i data-lucide="user-cog" class="w-5 h-5" style="color: var(--tg-warning);"></i>
+                <div>
+                  <div class="font-semibold text-sm">Настроить личку создателя</div>
+                  <div class="text-xs tg-hint">Сейчас: ${escapeHtml(state.creatorContact)}</div>
+                </div>
+              </div>
+              <i data-lucide="chevron-right" class="w-5 h-5 tg-hint"></i>
+            </button>
+          </div>
+        </div>
+      `;
+
+      document.getElementById('admBooksBtn').onclick = async () => {
+        try {
+          const data = await apiFetch('/api/books');
+          state.books = data.books || [];
+          state.booksCount = state.books.length;
+          navigate('admin_books', { booksPage: 0 });
+        } catch (e) { showToast(e.message, 'error'); }
+      };
+
+      document.getElementById('admActionLogsBtn').onclick = async () => {
+        try {
+          const data = await apiFetch('/api/logs?type=action');
+          state.logs.action = data.logs || [];
+          navigate('admin_logs', { logsType: 'action', logsPage: 0 });
+        } catch (e) { showToast(e.message, 'error'); }
+      };
+
+      document.getElementById('admErrorLogsBtn').onclick = async () => {
+        try {
+          const data = await apiFetch('/api/logs?type=error');
+          state.logs.error = data.logs || [];
+          navigate('admin_logs', { logsType: 'error', logsPage: 0 });
+        } catch (e) { showToast(e.message, 'error'); }
+      };
+
+      document.getElementById('admSetContactBtn').onclick = () => navigate('admin_set_contact');
+    }
+
+    function renderAdminBooks(el) {
+      if (!state.books.length) {
+        el.innerHTML = `
+          <div class="view-animate tg-card p-8 text-center space-y-3">
+            <i data-lucide="inbox" class="w-10 h-10 mx-auto tg-hint"></i>
+            <div class="font-semibold">Список пока пуст</div>
+          </div>
+        `;
+        return;
+      }
+
+      const totalPages = Math.ceil(state.books.length / BOOKS_PER_PAGE);
+      state.booksPage = Math.max(0, Math.min(state.booksPage, totalPages - 1));
+      const chunk = state.books.slice(state.booksPage * BOOKS_PER_PAGE, (state.booksPage + 1) * BOOKS_PER_PAGE);
+
+      el.innerHTML = `
+        <div class="view-animate space-y-3">
+          <div class="flex items-center justify-between text-xs tg-hint px-1">
+            <span>Страница ${state.booksPage + 1} из ${totalPages}</span>
+            <button id="clearAllBooksBtn" class="font-semibold hover:underline" style="color: var(--tg-danger);">Очистить весь список</button>
+          </div>
+          <div class="space-y-2.5">
+            ${chunk.map(b => `
+              <div class="tg-card p-4 space-y-2">
+                <div class="flex items-start justify-between gap-2">
+                  <div>
+                    <div class="text-xs font-mono tg-hint">#${b.id}</div>
+                    <h3 class="font-bold text-sm leading-snug">${escapeHtml(b.title)}</h3>
+                    <div class="text-xs tg-hint">${escapeHtml(b.author)}</div>
+                  </div>
+                  <button class="del-book-btn p-2 rounded-lg shrink-0 tg-btn-danger" data-id="${b.id}">
+                    <i data-lucide="trash-2" class="w-4 h-4"></i>
+                  </button>
+                </div>
+                <p class="text-xs leading-relaxed opacity-90">${escapeHtml(b.summary)}</p>
+                <div class="text-[11px] tg-hint pt-1 border-t flex items-center gap-1.5" style="border-color: var(--tg-border);">
+                  <i data-lucide="user" class="w-3 h-3"></i>
+                  <span>От: ${escapeHtml(b.suggested_by)}</span>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+          ${totalPages > 1 ? `
+            <div class="flex gap-2 pt-2">
+              <button id="prevBooksPage" class="tg-btn-secondary flex-1 py-2.5 text-xs" ${state.booksPage === 0 ? 'disabled style="opacity:0.4"' : ''}>Предыдущая</button>
+              <button id="nextBooksPage" class="tg-btn-secondary flex-1 py-2.5 text-xs" ${state.booksPage >= totalPages - 1 ? 'disabled style="opacity:0.4"' : ''}>Следующая</button>
+            </div>
+          ` : ''}
+        </div>
+      `;
+
+      document.querySelectorAll('.del-book-btn').forEach(btn => {
+        btn.onclick = async () => {
+          const id = Number(btn.dataset.id);
+          try {
+            await apiFetch(`/api/books/${id}`, { method: 'DELETE' });
+            state.books = state.books.filter(x => x.id !== id);
+            state.booksCount = state.books.length;
+            showToast(`Книга #${id} удалена`);
+            render();
+          } catch (e) { showToast(e.message, 'error'); }
+        };
+      });
+
+      document.getElementById('clearAllBooksBtn').onclick = () => {
+        openConfirmModal('Очистить список?', 'Все предложенные книги будут удалены из базы данных.', 'Очистить', async () => {
+          try {
+            await apiFetch('/api/books/clear', { method: 'POST' });
+            state.books = [];
+            state.booksCount = 0;
+            showToast('Список очищен');
+            render();
+          } catch (e) { showToast(e.message, 'error'); }
+        });
+      };
+
+      const prevBtn = document.getElementById('prevBooksPage');
+      const nextBtn = document.getElementById('nextBooksPage');
+      if (prevBtn) prevBtn.onclick = () => { if (state.booksPage > 0) { state.booksPage--; render(); } };
+      if (nextBtn) nextBtn.onclick = () => { if (state.booksPage < totalPages - 1) { state.booksPage++; render(); } };
+    }
+
+    function renderAdminLogs(el) {
+      const list = state.logs[state.logsType];
+      if (!list.length) {
+        el.innerHTML = `
+          <div class="view-animate tg-card p-8 text-center space-y-3">
+            <i data-lucide="file-text" class="w-10 h-10 mx-auto tg-hint"></i>
+            <div class="font-semibold">Записей пока нет</div>
+          </div>
+        `;
+        return;
+      }
+
+      const totalPages = Math.ceil(list.length / LOGS_PER_PAGE);
+      state.logsPage = Math.max(0, Math.min(state.logsPage, totalPages - 1));
+      const chunk = list.slice(state.logsPage * LOGS_PER_PAGE, (state.logsPage + 1) * LOGS_PER_PAGE);
+
+      el.innerHTML = `
+        <div class="view-animate space-y-3">
+          <div class="flex items-center justify-between text-xs tg-hint px-1">
+            <span>Страница ${state.logsPage + 1} из ${totalPages}</span>
+            <button id="clearLogsBtn" class="font-semibold hover:underline" style="color: var(--tg-danger);">Очистить эти логи</button>
+          </div>
+          <div class="space-y-2">
+            ${chunk.map(log => `
+              <div class="tg-card p-3.5 space-y-1">
+                <div class="flex items-center justify-between text-[11px] tg-hint">
+                  <span class="font-semibold" style="color: ${state.logsType === 'error' ? 'var(--tg-danger)' : 'var(--tg-accent)'};">${escapeHtml(log.user_info)}</span>
+                  <span class="font-mono">${escapeHtml(log.created_at)}</span>
+                </div>
+                <div class="text-xs leading-relaxed break-words">${escapeHtml(log.message)}</div>
+              </div>
+            `).join('')}
+          </div>
+          ${totalPages > 1 ? `
+            <div class="flex gap-2 pt-2">
+              <button id="prevLogsPage" class="tg-btn-secondary flex-1 py-2.5 text-xs" ${state.logsPage === 0 ? 'disabled style="opacity:0.4"' : ''}>Предыдущая</button>
+              <button id="nextLogsPage" class="tg-btn-secondary flex-1 py-2.5 text-xs" ${state.logsPage >= totalPages - 1 ? 'disabled style="opacity:0.4"' : ''}>Следующая</button>
+            </div>
+          ` : ''}
+        </div>
+      `;
+
+      document.getElementById('clearLogsBtn').onclick = () => {
+        openConfirmModal('Очистить логи?', 'Все записи в этом разделе будут удалены.', 'Очистить', async () => {
+          try {
+            await apiFetch('/api/logs/clear', {
+              method: 'POST',
+              body: JSON.stringify({ type: state.logsType })
+            });
+            state.logs[state.logsType] = [];
+            if (state.logsType === 'error') state.errorLogsCount = 0;
+            else state.actionLogsCount = 0;
+            showToast('Логи очищены');
+            render();
+          } catch (e) { showToast(e.message, 'error'); }
+        });
+      };
+
+      const prevBtn = document.getElementById('prevLogsPage');
+      const nextBtn = document.getElementById('nextLogsPage');
+      if (prevBtn) prevBtn.onclick = () => { if (state.logsPage > 0) { state.logsPage--; render(); } };
+      if (nextBtn) nextBtn.onclick = () => { if (state.logsPage < totalPages - 1) { state.logsPage++; render(); } };
+    }
+
+    function renderAdminSetContact(el) {
+      const currentVal = state.creatorContact === 'Контакт пока не указан.' ? '' : state.creatorContact;
+      el.innerHTML = `
+        <div class="view-animate space-y-4">
+          <div class="tg-card p-5 space-y-3.5">
+            <div>
+              <h2 class="font-bold text-base">Настройка лички создателя</h2>
+              <p class="text-xs tg-hint mt-1">Текущее значение: <strong style="color: var(--tg-text);">${escapeHtml(state.creatorContact)}</strong></p>
+            </div>
+            <input id="newContactInput" type="text" value="${escapeHtml(currentVal)}" placeholder="@username или https://t.me/..." class="tg-input w-full px-3.5 py-3 text-sm" />
+            <div class="grid grid-cols-2 gap-2.5">
+              <button id="cancelContactBtn" class="tg-btn-secondary py-3 text-sm">Отмена</button>
+              <button id="saveContactBtn" class="tg-btn-primary py-3 text-sm">Сохранить</button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      document.getElementById('cancelContactBtn').onclick = () => navigate('admin_panel');
+      document.getElementById('saveContactBtn').onclick = async () => {
+        const val = document.getElementById('newContactInput').value.trim();
+        if (!val) { showToast('Введите юзернейм или ссылку', 'error'); return; }
+        try {
+          await apiFetch('/api/settings/contact', {
+            method: 'POST',
+            body: JSON.stringify({ contact: val })
+          });
+          state.creatorContact = val;
+          showToast('Личка создателя сохранена в БД');
+          navigate('admin_panel');
+        } catch (e) { showToast(e.message, 'error'); }
+      };
+    }
+
+    document.getElementById('headerBackBtn').onclick = goBack;
+    document.getElementById('toggleThemeBtn').onclick = () => {
+      state.isLight = !state.isLight;
+      document.body.classList.toggle('light-theme', state.isLight);
+      document.getElementById('themeIcon').setAttribute('data-lucide', state.isLight ? 'moon' : 'sun');
+      lucide.createIcons();
+    };
+
+    loadMe();
+  </script>
+</body>
+</html>
